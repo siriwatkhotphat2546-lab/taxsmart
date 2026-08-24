@@ -4,6 +4,7 @@ from datetime import date, datetime
 
 from core.db import get_conn, read_sql
 from core.mascot import feed_mascot
+from core.data_access import fetch_user_transactions
 from core.tax import (
     INCOME_SOURCE_OPTIONS, INCOME_SOURCE_HELP,
     EXPENSE_PURPOSE_OPTIONS, DEDUCTION_TYPES,
@@ -95,11 +96,12 @@ def render(tab, USER):
                         category = "อื่นๆ"
                     # รายรับ: เก็บรหัสมาตราลง income_type | รายจ่าย: เก็บประเภทลง non_income_type
                     conn = get_conn()
+                    # UUID ownership เป็นค่าที่ถูกต้อง (authoritative). USER = user_uuid ของผู้ใช้ที่ล็อกอิน
                     conn.execute(
-                        "INSERT INTO transactions (txn_date, txn_type, income_type, category, description, amount, user_id, wallet, is_taxable, non_income_type) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        "INSERT INTO transactions (txn_date, txn_type, income_type, category, description, amount, user_uuid, wallet, is_taxable, non_income_type) VALUES (?,?,?,?,?,?,?,?,?,?)",
                         (txn_date.isoformat(), txn_type,
                          income_code if txn_type == "รายรับ" else None,
-                         category, description, amount, USER, sel_wallet, 1,
+                         category, description, amount, str(USER), sel_wallet, 1,
                          non_income_type if txn_type == "รายจ่าย" else None)
                     )
                     conn.commit(); conn.close()
@@ -114,7 +116,7 @@ def render(tab, USER):
                             st.info(f"👵 ยายนึกได้กินแล้ว! +10 เหรียญ (รวม {new_coins} เหรียญ) · ต่อเนื่อง {new_streak} วัน")
 
         conn = get_conn()
-        df = read_sql("SELECT * FROM transactions WHERE user_id=? ORDER BY txn_date DESC, id DESC", conn, params=(USER,))
+        df = fetch_user_transactions(conn, USER)
         conn.close()
 
         st.divider()
@@ -195,7 +197,7 @@ def render(tab, USER):
                 with cc1:
                     if st.button("✅ ยืนยันลบ", use_container_width=True):
                         conn = get_conn()
-                        conn.executemany("DELETE FROM transactions WHERE id = ? AND user_id = ?", [(i, USER) for i in ids])
+                        conn.executemany("DELETE FROM transactions WHERE id = ? AND user_uuid = ?", [(i, str(USER)) for i in ids])
                         conn.commit(); conn.close()
                         st.session_state.pop("confirm_delete_ids", None)
                         st.success(f"ลบ {len(ids)} รายการเรียบร้อย")

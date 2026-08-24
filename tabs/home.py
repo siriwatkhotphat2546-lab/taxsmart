@@ -4,6 +4,7 @@ from datetime import date, datetime
 
 from core.db import get_conn, read_sql
 from core.mascot import get_mascot_mood, get_mascot_image_b64
+from core.data_access import fetch_user_transactions
 from core.tax import calc_progressive_tax, make_excel_report, make_pdf_report
 
 
@@ -52,7 +53,7 @@ def render(tab_home, tab_analysis, tab_plan, USER):
         st.caption("👵 อยากดูยายนึกเต็มๆ + แต่งตัว ไปที่แท็บ 👵 ยายนึก")
 
         conn = get_conn()
-        df_d = read_sql("SELECT * FROM transactions WHERE user_id=?", conn, params=(USER,))
+        df_d = fetch_user_transactions(conn, USER)
         conn.close()
 
         if df_d.empty:
@@ -174,7 +175,7 @@ def render(tab_home, tab_analysis, tab_plan, USER):
     with tab_analysis:
         st.subheader("📊 วิเคราะห์รายรับ-รายจ่าย รายเดือนและรายปี")
         conn = get_conn()
-        df = read_sql("SELECT * FROM transactions WHERE user_id=?", conn, params=(USER,))
+        df = fetch_user_transactions(conn, USER)
         conn.close()
 
         if df.empty:
@@ -246,7 +247,7 @@ def render(tab_home, tab_analysis, tab_plan, USER):
     with tab_plan:
         st.subheader("🔮 คาดการณ์และวางแผนการเงินในอนาคต")
         conn = get_conn()
-        df = read_sql("SELECT * FROM transactions WHERE user_id=?", conn, params=(USER,))
+        df = fetch_user_transactions(conn, USER)
         conn.close()
 
         if df.empty:

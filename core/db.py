@@ -57,6 +57,8 @@ class _PGConnWrapper:
             self.execute(sql, params)
     def commit(self):
         self._c.commit()
+    def rollback(self):
+        self._c.rollback()
     def close(self):
         self._c.close()
     @property
@@ -210,6 +212,49 @@ def _create_tables_sqlite(conn):
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
     """)
+
+    # =====================================================================
+    #  DEV/SQLITE ONLY — สะท้อนสคีมา UUID ที่ production (Supabase) ทำไว้แล้ว
+    #  โปรดักชัน Postgres มีคอลัมน์เหล่านี้อยู่แล้ว (owner-managed) จึง "ไม่"
+    #  แตะ _create_tables_pg — ส่วนนี้มีไว้ให้ dev/test บน SQLite ใช้ UUID ได้
+    # =====================================================================
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS profiles (
+            id TEXT PRIMARY KEY,
+            username TEXT,
+            display_name TEXT,
+            role TEXT DEFAULT 'user',
+            plan TEXT DEFAULT 'free',
+            plan_expiry TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    # เพิ่มคอลัมน์ UUID ownership ให้ตารางเดิม (idempotent)
+    _uuid_cols = {
+        "transactions": ["user_uuid"],
+        "wallets": ["user_uuid"],
+        "inventory": ["user_uuid"],
+        "mascot": ["user_uuid"],
+        "biz_expenses": ["user_uuid"],
+        "payments": ["user_uuid"],
+        "consult_requests": ["user_uuid"],
+        "feedback": ["user_uuid"],
+        "partners": ["owner_uuid", "partner_uuid"],
+        "shared_goals": ["owner_uuid", "partner_uuid"],
+    }
+    for _tbl, _cols in _uuid_cols.items():
+        try:
+            _have = [r[1] for r in conn.execute(f"PRAGMA table_info({_tbl})").fetchall()]
+        except Exception:
+            _have = []
+        for _c in _cols:
+            if _have and _c not in _have:
+                try:
+                    conn.execute(f"ALTER TABLE {_tbl} ADD COLUMN {_c} TEXT")
+                except Exception:
+                    pass
+
     conn.commit()
 
 _PG_TABLES_READY = False
@@ -273,14 +318,40 @@ def _create_tables_pg():
         for s in stmts:
             c.execute(_sql_text(s))
 
+
+# ตารางที่ production ต้องมีครบก่อนใช้งาน (สคีมาถูกจัดการโดย migration แยกต่างหาก)
+_REQUIRED_PG_TABLES = [
+    "profiles", "transactions", "wallets", "inventory", "mascot",
+    "payments", "consult_requests", "feedback", "partners", "shared_goals", "biz_expenses",
+]
+
+
+def _verify_pg_schema():
+    """ตรวจ (READ-ONLY) ว่าสคีมาที่จำเป็นมีครบใน production — ไม่ CREATE/ALTER ใด ๆ.
+    production runtime จึงไม่ต้องมีสิทธิ์ DDL. ถ้าตารางไม่ครบ ให้ล้มเหลวอย่างชัดเจน."""
+    with _engine.connect() as c:
+        rows = c.execute(_sql_text(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema='public'"
+        )).fetchall()
+    have = {r[0] for r in rows}
+    missing = [t for t in _REQUIRED_PG_TABLES if t not in have]
+    if missing:
+        raise RuntimeError(
+            "สคีมาฐานข้อมูลไม่ครบ (ขาดตาราง: %s) — ต้องรัน migration ให้เสร็จก่อน "
+            "แอปนี้จะไม่สร้าง/แก้สคีมาใน production เอง (ดู handoff docs)" % ", ".join(missing)
+        )
+
+
 def get_conn():
     if USE_PG:
+        # PRODUCTION: ไม่สร้าง/แก้สคีมาอัตโนมัติ — ตรวจแบบอ่านอย่างเดียวครั้งเดียวว่าตารางครบ
         global _PG_TABLES_READY
         if not _PG_TABLES_READY:
-            _create_tables_pg()
+            _verify_pg_schema()
             _PG_TABLES_READY = True
         return _PGConnWrapper(_engine.connect())
     else:
+        # LOCAL DEV/SQLITE เท่านั้น — สร้าง/มิเกรตสคีมาให้ใช้งานได้
         conn = sqlite3.connect(DB)
         _create_tables_sqlite(conn)
         return conn
@@ -318,17 +389,17 @@ NON_INCOME_TYPES = {
     "อื่นๆ (ไม่ใช่เงินได้)": "ระบุเพิ่มในรายละเอียด",
 }
 
-def get_wallets(username):
+def get_wallets(user_uuid):
     conn = get_conn()
-    w = read_sql("SELECT * FROM wallets WHERE user_id=? ORDER BY id", conn, params=(username,))
+    w = read_sql("SELECT * FROM wallets WHERE user_uuid=? ORDER BY id", conn, params=(str(user_uuid),))
     conn.close()
     return w
 
-def calc_wallet_balance(username, wallet_name, opening):
+def calc_wallet_balance(user_uuid, wallet_name, opening):
     """ยอดคงเหลือ = ยอดยกมา + รายรับ - รายจ่าย (ทุกรายการ ไม่ว่าจะเป็นเงินได้หรือไม่)"""
     conn = get_conn()
-    df = read_sql("SELECT txn_type, amount FROM transactions WHERE user_id=? AND wallet=?",
-                  conn, params=(username, wallet_name))
+    df = read_sql("SELECT txn_type, amount FROM transactions WHERE user_uuid=? AND wallet=?",
+                  conn, params=(str(user_uuid), wallet_name))
     conn.close()
     if df.empty:
         return float(opening), 0.0, 0.0

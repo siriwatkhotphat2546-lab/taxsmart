@@ -14,10 +14,10 @@ PLANS = {
 FREE_TXN_LIMIT = 50
 
 @st.cache_data(ttl=60)
-def get_user_plan(username):
-    """ดึงแพ็กเกจปัจจุบันของผู้ใช้ (เช็ควันหมดอายุด้วย)"""
+def get_user_plan(user_uuid):
+    """ดึงแพ็กเกจปัจจุบันของผู้ใช้จาก public.profiles ด้วย UUID (เช็ควันหมดอายุด้วย)"""
     conn = get_conn()
-    rows = read_sql("SELECT plan, plan_expiry FROM users WHERE username=?", conn, params=(username,))
+    rows = read_sql("SELECT plan, plan_expiry FROM profiles WHERE id=?", conn, params=(str(user_uuid),))
     conn.close()
     if rows.empty:
         return "free", None

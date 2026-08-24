@@ -31,15 +31,15 @@ def render(tab, USER):
                 else:
                     conn = get_conn()
                     conn.execute(
-                        "INSERT INTO inventory (user_id, move_date, product, move_type, qty, unit_cost) VALUES (?,?,?,?,?,?)",
-                        (USER, inv_date.isoformat(), product.strip(), move_type, qty, unit_cost if move_type=="ซื้อเข้า" else None)
+                        "INSERT INTO inventory (user_uuid, move_date, product, move_type, qty, unit_cost) VALUES (?,?,?,?,?,?)",
+                        (str(USER), inv_date.isoformat(), product.strip(), move_type, qty, unit_cost if move_type=="ซื้อเข้า" else None)
                     )
                     conn.commit(); conn.close()
                     st.success(f"✅ บันทึก {move_type} {product} จำนวน {qty:,.0f} เรียบร้อย")
 
         conn = get_conn()
         inv_df = read_sql(
-            "SELECT * FROM inventory WHERE user_id=? ORDER BY move_date, id", conn, params=(USER,)
+            "SELECT * FROM inventory WHERE user_uuid=? ORDER BY move_date, id", conn, params=(str(USER),)
         )
         conn.close()
 

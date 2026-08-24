@@ -46,20 +46,20 @@ OUTFITS = {
 }
 
 @st.cache_data(ttl=60)
-def get_mascot(username):
+def get_mascot(user_uuid):
     conn = get_conn()
-    m = read_sql("SELECT * FROM mascot WHERE user_id=?", conn, params=(username,))
+    m = read_sql("SELECT * FROM mascot WHERE user_uuid=?", conn, params=(str(user_uuid),))
     if m.empty:
-        conn.execute("INSERT INTO mascot (user_id) VALUES (?)", (username,))
+        conn.execute("INSERT INTO mascot (user_uuid) VALUES (?)", (str(user_uuid),))
         conn.commit()
-        m = read_sql("SELECT * FROM mascot WHERE user_id=?", conn, params=(username,))
+        m = read_sql("SELECT * FROM mascot WHERE user_uuid=?", conn, params=(str(user_uuid),))
     conn.close()
     return m.iloc[0] if not m.empty else None
 
-def get_mascot_mood(username):
+def get_mascot_mood(user_uuid):
     """คืน (อีโมจิสถานะ, ชื่อสถานะ, ข้อความ, วันที่ไม่ได้บันทึก)"""
     conn = get_conn()
-    df = read_sql("SELECT txn_date FROM transactions WHERE user_id=? ORDER BY txn_date DESC", conn, params=(username,))
+    df = read_sql("SELECT txn_date FROM transactions WHERE user_uuid=? ORDER BY txn_date DESC", conn, params=(str(user_uuid),))
     conn.close()
     if df.empty:
         return "👵", "ยายรอหลานอยู่", "ยายนึกยังรอหลานมาบันทึกครั้งแรกอยู่เลย มาเริ่มกันนะลูก", 999
@@ -74,14 +74,14 @@ def get_mascot_mood(username):
     else:
         return "🥺", "ยายหิว-ยายคิดถึง", f"ยายนึกคิดถึงหลานจัง ไม่ได้เจอ {days} วันแล้ว กลับมาบันทึกกันนะ", days
 
-def feed_mascot(username):
+def feed_mascot(user_uuid):
     """ให้อาหารน้อง (เรียกเมื่อบันทึกรายการ) — เพิ่มเหรียญ + streak"""
     conn = get_conn()
-    m = read_sql("SELECT * FROM mascot WHERE user_id=?", conn, params=(username,))
+    m = read_sql("SELECT * FROM mascot WHERE user_uuid=?", conn, params=(str(user_uuid),))
     today = date.today().isoformat()
     if m.empty:
-        conn.execute("INSERT INTO mascot (user_id, coins, streak, last_fed) VALUES (?,?,?,?)",
-                     (username, 10, 1, today))
+        conn.execute("INSERT INTO mascot (user_uuid, coins, streak, last_fed) VALUES (?,?,?,?)",
+                     (str(user_uuid), 10, 1, today))
     else:
         row = m.iloc[0]
         last_fed = row["last_fed"]
@@ -101,10 +101,10 @@ def feed_mascot(username):
             streak = 1
         bonus = 20 if streak % 7 == 0 else 0  # โบนัสครบ 7 วัน
         coins += 10 + bonus
-        conn.execute("UPDATE mascot SET coins=?, streak=?, last_fed=? WHERE user_id=?",
-                     (coins, streak, today, username))
+        conn.execute("UPDATE mascot SET coins=?, streak=?, last_fed=? WHERE user_uuid=?",
+                     (coins, streak, today, str(user_uuid)))
     conn.commit(); conn.close()
     get_mascot.clear()
-    m2 = get_mascot(username)
+    m2 = get_mascot(user_uuid)
     return int(m2["coins"]), int(m2["streak"]), True
 

@@ -14,8 +14,8 @@ def render(tab_tax, tab_law, USER):
         st.subheader("🧮 คำนวณภาษีเงินได้บุคคลธรรมดา")
 
         conn = get_conn()
-        inc = read_sql("SELECT * FROM transactions WHERE txn_type='รายรับ' AND user_id=?", conn, params=(USER,))
-        exp = read_sql("SELECT * FROM transactions WHERE txn_type='รายจ่าย' AND user_id=?", conn, params=(USER,))
+        inc = read_sql("SELECT * FROM transactions WHERE txn_type='รายรับ' AND user_uuid=?", conn, params=(str(USER),))
+        exp = read_sql("SELECT * FROM transactions WHERE txn_type='รายจ่าย' AND user_uuid=?", conn, params=(str(USER),))
         conn.close()
 
         # ===== ดึงข้อมูลจากรายจ่ายที่บันทึกไว้ (เชื่อมกับแท็บบันทึกเงิน) =====

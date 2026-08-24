@@ -5,3 +5,4 @@ reportlab
 sqlalchemy
 pg8000
 plotly
+supabase
