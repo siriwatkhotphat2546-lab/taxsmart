@@ -21,7 +21,7 @@ def render(tab_upgrade, tab_service, USER):
         with pc2:
             if cur_plan == "free":
                 conn = get_conn()
-                my_cnt = read_sql("SELECT COUNT(*) as c FROM transactions WHERE user_id=?", conn, params=(USER,))
+                my_cnt = read_sql("SELECT COUNT(*) as c FROM transactions WHERE user_uuid=?", conn, params=(str(USER),))
                 conn.close()
                 used = int(my_cnt.iloc[0]["c"]) if not my_cnt.empty else 0
                 st.metric("รายการที่ใช้", f"{used}/{FREE_TXN_LIMIT}")
@@ -114,8 +114,8 @@ def render(tab_upgrade, tab_service, USER):
                     note = f"เวลาโอน: {pay_time} | {slip_note}".strip()
                     conn = get_conn()
                     conn.execute(
-                        "INSERT INTO payments (user_id, plan, amount, months, ref_code, slip_note, status) VALUES (?,?,?,?,?,?,?)",
-                        (USER, sel_plan, float(total), int(months), ref_code.strip(), note, "pending")
+                        "INSERT INTO payments (user_uuid, plan, amount, months, ref_code, slip_note, status) VALUES (?,?,?,?,?,?,?)",
+                        (str(USER), sel_plan, float(total), int(months), ref_code.strip(), note, "pending")
                     )
                     conn.commit(); conn.close()
                     st.success("✅ แจ้งชำระเงินเรียบร้อย! เราจะตรวจสอบและเปิดสิทธิ์ให้ภายใน 24 ชม.")
@@ -123,7 +123,7 @@ def render(tab_upgrade, tab_service, USER):
 
         # ประวัติการชำระเงินของผู้ใช้
         conn = get_conn()
-        my_pays = read_sql("SELECT plan, amount, months, status, created_at FROM payments WHERE user_id=? ORDER BY id DESC", conn, params=(USER,))
+        my_pays = read_sql("SELECT plan, amount, months, status, created_at FROM payments WHERE user_uuid=? ORDER BY id DESC", conn, params=(str(USER),))
         conn.close()
         if not my_pays.empty:
             st.divider()
@@ -194,8 +194,8 @@ def render(tab_upgrade, tab_service, USER):
                 if sv_contact.strip() and sv_detail.strip():
                     conn = get_conn()
                     conn.execute(
-                        "INSERT INTO consult_requests (user_id, service, contact, detail) VALUES (?,?,?,?)",
-                        (USER, sv_type, sv_contact.strip(), sv_detail.strip())
+                        "INSERT INTO consult_requests (user_uuid, service, contact, detail) VALUES (?,?,?,?)",
+                        (str(USER), sv_type, sv_contact.strip(), sv_detail.strip())
                     )
                     conn.commit(); conn.close()
                     st.success("✅ ส่งคำขอเรียบร้อย! เราจะติดต่อกลับภายใน 24 ชม.")

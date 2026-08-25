@@ -3,7 +3,8 @@ import pandas as pd
 from datetime import date, datetime
 
 from core.db import get_conn, read_sql
-from core.tax import calc_progressive_tax
+from core.tax import calc_progressive_tax, INCOME_CODE_MAP
+from core.data_access import canonical_income_code
 
 
 def render(tab, USER):
@@ -13,17 +14,13 @@ def render(tab, USER):
         st.caption("เฉพาะเงินได้ ม.40(5)-(8) ที่ได้รับ ม.ค.-มิ.ย. | ลดหย่อนใช้ได้ครึ่งเดียว แต่อัตราภาษีเท่าเดิม (ม.56 ทวิ)")
 
         # เงินได้ที่ต้องยื่น ภ.ง.ด.94 = ม.40(5),(6),(7),(8) เท่านั้น
-        HALFYEAR_TYPES = {
-            "40(5) ค่าเช่าทรัพย์สิน": 0.30,
-            "40(6) วิชาชีพอิสระ": 0.30,
-            "40(7) รับเหมา (ค่าแรง+ของ)": 0.60,
-            "40(8) ธุรกิจ/ค้าขาย": 0.60,
-        }
+        # แก้บั๊ก income_type: เทียบด้วย "รหัสมาตรา canonical" (เช่น '40(8)') ไม่ใช่ป้ายเต็ม
+        HALFYEAR_RATES = {"40(5)": 0.30, "40(6)": 0.30, "40(7)": 0.60, "40(8)": 0.60}
 
         conn = get_conn()
         inc_h = read_sql(
-            "SELECT * FROM transactions WHERE txn_type='รายรับ' AND user_id=?",
-            conn, params=(USER,)
+            "SELECT * FROM transactions WHERE txn_type='รายรับ' AND user_uuid=?",
+            conn, params=(str(USER),)
         )
         conn.close()
 
@@ -32,27 +29,30 @@ def render(tab, USER):
             inc_h["txn_date"] = pd.to_datetime(inc_h["txn_date"])
             inc_h = inc_h[inc_h["txn_date"].dt.month <= 6]
 
-        # เก็บเฉพาะเงินได้ประเภทที่ต้องยื่น ภ.ง.ด.94
+        # normalize income_type -> รหัส canonical แล้วเก็บเฉพาะประเภทที่ต้องยื่น ภ.ง.ด.94
         if not inc_h.empty:
-            inc_h = inc_h[inc_h["income_type"].isin(HALFYEAR_TYPES.keys())]
+            inc_h = inc_h.copy()
+            inc_h["_code"] = inc_h["income_type"].map(canonical_income_code)
+            inc_h = inc_h[inc_h["_code"].isin(HALFYEAR_RATES.keys())]
 
         if inc_h.empty:
             st.info("ยังไม่มีเงินได้ ม.40(5)-(8) ในช่วง ม.ค.-มิ.ย. — บันทึกรายรับและระบุประเภทเงินได้ก่อน")
         else:
             st.markdown("##### 📥 เงินได้ครึ่งปีแรก (ม.ค.-มิ.ย.) แยกตามประเภท")
-            grouped_h = inc_h.groupby("income_type")["amount"].sum().reset_index()
+            grouped_h = inc_h.groupby("_code")["amount"].sum().reset_index()
 
             total_after_exp_h = 0.0
             total_income_h = 0.0
             for _, row in grouped_h.iterrows():
-                it = row["income_type"]
+                code = row["_code"]
                 amt = row["amount"]
-                rate = HALFYEAR_TYPES.get(it, 0.0)
+                rate = HALFYEAR_RATES.get(code, 0.0)
                 expense = amt * rate
                 after = amt - expense
                 total_after_exp_h += after
                 total_income_h += amt
-                st.markdown(f"**{it}** — รายรับ {amt:,.0f} | หักค่าใช้จ่ายเหมา {rate*100:.0f}% = {expense:,.0f} | เหลือ {after:,.0f} บาท")
+                label = INCOME_CODE_MAP.get(code, code)
+                st.markdown(f"**{label}** — รายรับ {amt:,.0f} | หักค่าใช้จ่ายเหมา {rate*100:.0f}% = {expense:,.0f} | เหลือ {after:,.0f} บาท")
 
             st.divider()
             st.markdown("##### 📋 ค่าลดหย่อน (ภ.ง.ด.94 ใช้ได้ครึ่งเดียวของสิทธิทั้งปี)")
@@ -118,7 +118,7 @@ def render(tab, USER):
         VAT_RATE = 0.07
 
         conn = get_conn()
-        df_v = read_sql("SELECT * FROM transactions WHERE user_id=?", conn, params=(USER,))
+        df_v = read_sql("SELECT * FROM transactions WHERE user_uuid=?", conn, params=(str(USER),))
         conn.close()
 
         if df_v.empty:
@@ -128,9 +128,10 @@ def render(tab, USER):
 
             # ===== VAT คิดเฉพาะรายรับที่อยู่ในระบบ VAT เท่านั้น =====
             # ไม่รวม เงินเดือน ม.40(1) และ ดอกเบี้ย/เงินปันผล ม.40(4) เพราะไม่ใช่การขายสินค้า/บริการ
-            NON_VAT_INCOME = ["40(1) เงินเดือน ค่าจ้าง", "40(4) ดอกเบี้ย/เงินปันผล"]
+            # แก้บั๊ก income_type: เทียบด้วยรหัส canonical (รองรับทั้งรหัสและป้ายเต็ม/NULL)
+            NON_VAT_CODES = {"40(1)", "40(4)"}
             is_income = df_v.txn_type == "รายรับ"
-            is_vatable = ~df_v["income_type"].isin(NON_VAT_INCOME)
+            is_vatable = ~df_v["income_type"].map(canonical_income_code).isin(NON_VAT_CODES)
             # รายรับที่เข้าระบบ VAT (ขาย/บริการ)
             df_v["vat_sale_amt"] = df_v["amount"].where(is_income & is_vatable, 0.0)
             # รายจ่ายถือเป็นภาษีซื้อทั้งหมด

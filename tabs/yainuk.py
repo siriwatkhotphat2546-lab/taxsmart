@@ -154,7 +154,7 @@ def render(tab, USER):
         st.divider()
         st.markdown("##### 💬 ยายนึกมีอะไรจะบอก")
         conn = get_conn()
-        df_m = read_sql("SELECT * FROM transactions WHERE user_id=?", conn, params=(USER,))
+        df_m = read_sql("SELECT * FROM transactions WHERE user_uuid=?", conn, params=(str(USER),))
         conn.close()
 
         if df_m.empty:
@@ -197,8 +197,8 @@ def render(tab, USER):
                     if st.button(f"🪙 {oinfo['cost']}", key=f"buy_{oname}", use_container_width=True):
                         conn = get_conn()
                         new_coins = coins - oinfo["cost"]
-                        conn.execute("UPDATE mascot SET outfit=?, coins=? WHERE user_id=?",
-                                     (oname, new_coins, USER))
+                        conn.execute("UPDATE mascot SET outfit=?, coins=? WHERE user_uuid=?",
+                                     (oname, new_coins, str(USER)))
                         conn.commit(); conn.close()
                         get_mascot.clear()
                         st.success(f"เปลี่ยนชุดเป็น {oname} แล้ว!")

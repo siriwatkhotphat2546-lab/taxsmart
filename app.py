@@ -1,7 +1,7 @@
 import streamlit as st
 
 from core.db import get_conn
-from core.auth import login_user, register_user, reset_password_by_email
+from core import auth_service
 from tabs import home, money, tax_tab, pricing, business, yainuk, settings, services, admin
 
 st.set_page_config(page_title="เงินไทย", page_icon="💰", layout="wide")
@@ -166,8 +166,6 @@ hr{border-color:var(--line) !important;}
 #  HEADER
 # =====================================================================
 # ===== PDPA: หน้าขอความยินยอม (แสดงก่อนเข้าใช้ครั้งแรก) =====
-if "user_id" not in st.session_state:
-    st.session_state.user_id = None
 if "pdpa_consent" not in st.session_state:
     st.session_state.pdpa_consent = False
 
@@ -209,22 +207,26 @@ if not st.session_state.pdpa_consent:
     st.caption("การกดยอมรับถือว่าคุณให้ความยินยอมตาม PDPA — คุณสามารถถอนความยินยอมและลบข้อมูลได้ภายหลัง")
     st.stop()
 
-# ===== ระบบเข้าสู่ระบบ / สมัครสมาชิก (มีรหัสผ่าน) =====
-if not st.session_state.user_id:
+# ===== ระบบเข้าสู่ระบบ / สมัครสมาชิก (Supabase Auth — อีเมล+รหัสผ่าน) =====
+# หมายเหตุ V3: ปิดการรีเซ็ตรหัสผ่านสาธารณะ + เส้นทาง recovery code (ดูรายงาน V3)
+if not auth_service.is_authenticated():
     st.title("💰 เงินไทย")
     st.markdown("#### ยินดีต้อนรับ — เข้าสู่ระบบหรือสมัครสมาชิก")
-    st.caption("🔒 ข้อมูลของคุณปลอดภัย รหัสผ่านถูกเข้ารหัส และแต่ละคนเห็นเฉพาะข้อมูลของตัวเอง")
+    st.caption("🔒 ยืนยันตัวตนด้วย Supabase Auth — รหัสผ่านถูกจัดการอย่างปลอดภัย และแต่ละคนเห็นเฉพาะข้อมูลของตัวเอง")
+
+    if not auth_service.supabase_configured():
+        st.error("ระบบยืนยันตัวตนยังไม่ถูกตั้งค่า — ผู้ดูแลต้องกำหนด Secrets: SUPABASE_URL และ SUPABASE_ANON_KEY")
+        st.stop()
 
     login_tab, reg_tab, forgot_tab = st.tabs(["🔑 เข้าสู่ระบบ", "✨ สมัครสมาชิกใหม่", "🔓 ลืมรหัสผ่าน"])
 
     with login_tab:
         with st.form("login_form"):
-            li_user = st.text_input("ชื่อผู้ใช้", max_chars=30, key="li_user")
+            li_email = st.text_input("อีเมล", key="li_email", placeholder="your@email.com")
             li_pw = st.text_input("รหัสผ่าน", type="password", key="li_pw")
             if st.form_submit_button("เข้าสู่ระบบ", use_container_width=True):
-                ok, msg = login_user(li_user, li_pw)
+                ok, msg = auth_service.sign_in(li_email, li_pw)
                 if ok:
-                    st.session_state.user_id = li_user.strip()
                     st.rerun()
                 else:
                     st.error(msg)
@@ -232,51 +234,47 @@ if not st.session_state.user_id:
     with reg_tab:
         with st.form("register_form"):
             rg_user = st.text_input("ตั้งชื่อผู้ใช้ (เช่น somchai)", max_chars=30, key="rg_user")
-            rg_email = st.text_input("อีเมล (สำหรับกู้รหัสผ่าน + รับแจ้งเตือนภาษี)", key="rg_email",
-                                     placeholder="your@email.com")
-            rg_pw = st.text_input("ตั้งรหัสผ่าน (อย่างน้อย 6 ตัว)", type="password", key="rg_pw")
+            rg_email = st.text_input("อีเมล", key="rg_email", placeholder="your@email.com")
+            rg_pw = st.text_input("ตั้งรหัสผ่าน (อย่างน้อย 8 ตัว)", type="password", key="rg_pw")
             rg_pw2 = st.text_input("ยืนยันรหัสผ่านอีกครั้ง", type="password", key="rg_pw2")
             if st.form_submit_button("สมัครสมาชิก", use_container_width=True):
                 if rg_pw != rg_pw2:
                     st.error("รหัสผ่านทั้งสองช่องไม่ตรงกัน")
                 else:
-                    ok, msg = register_user(rg_user, rg_pw, rg_email)
+                    ok, msg = auth_service.sign_up(rg_email, rg_pw, rg_user)
                     if ok:
-                        st.success(msg + " กำลังเข้าสู่ระบบ...")
-                        st.session_state.user_id = rg_user.strip()
-                        st.rerun()
+                        st.success(msg)
+                        if auth_service.is_authenticated():
+                            st.rerun()
                     else:
                         st.error(msg)
-        st.caption("💡 แนะนำให้ใส่อีเมล เพื่อกู้รหัสผ่านได้เองและรับแจ้งเตือนกำหนดยื่นภาษี")
+        st.caption("💡 โปรไฟล์ของคุณจะถูกสร้างอัตโนมัติหลังสมัคร (role = user, plan = free)")
 
     with forgot_tab:
-        st.markdown("**ลืมรหัสผ่าน?** กรอกชื่อผู้ใช้ ระบบจะส่งรหัสใหม่ไปที่อีเมลที่ผูกไว้")
-        with st.form("forgot_form"):
-            fg_user = st.text_input("ชื่อผู้ใช้", max_chars=30, key="fg_user")
-            if st.form_submit_button("ส่งรหัสผ่านใหม่เข้าอีเมล", use_container_width=True):
-                ok, msg = reset_password_by_email(fg_user)
-                if ok:
-                    st.success(msg)
-                else:
-                    st.error(msg)
-        st.caption("📮 ถ้าไม่ได้ผูกอีเมลไว้ ติดต่อผู้ดูแล LINE: 0610950531")
+        # V3: ปิดฟีเจอร์รีเซ็ตรหัสผ่านสาธารณะไว้ (ไม่ส่งอีเมล/ไม่มี PKCE) — ปุ่มถูกปิดใช้งาน
+        st.info("🔧 ระบบรีเซ็ตรหัสผ่านกำลังปรับปรุง กรุณาติดต่อผู้ดูแลระบบ")
+        st.text_input("อีเมล", key="fg_email_disabled", placeholder="your@email.com", disabled=True)
+        st.button("ส่งลิงก์ตั้งรหัสผ่านใหม่", disabled=True, use_container_width=True)
+        st.caption("📮 ระหว่างนี้ หากลืมรหัสผ่าน ติดต่อผู้ดูแล LINE: 0610950531")
 
     st.stop()
 
-USER = st.session_state.user_id
+# ===== โปรไฟล์ผู้ใช้ที่ล็อกอิน (จาก public.profiles) =====
+PROFILE = auth_service.get_current_profile()
+if PROFILE is None:
+    st.error("เข้าสู่ระบบสำเร็จ แต่ไม่พบโปรไฟล์ในระบบ — กรุณาติดต่อผู้ดูแล (อาจต้องยืนยันอีเมลก่อน)")
+    if st.button("ออกจากระบบ"):
+        auth_service.sign_out()
+        st.rerun()
+    st.stop()
 
-# ===== ตรวจว่า user นี้เป็นผู้ดูแลระบบหรือไม่ (ระบุชื่อ admin ใน Secrets) =====
-try:
-    _admin_users = st.secrets.get("ADMIN_USERS", "")
-except Exception:
-    _admin_users = ""
-# รองรับหลายคน คั่นด้วย comma เช่น "AdminSiri,siriwat"
-ADMIN_LIST = [u.strip() for u in str(_admin_users).split(",") if u.strip()]
-IS_ADMIN_USER = USER in ADMIN_LIST
+USER = PROFILE["id"]                                   # user_uuid — คีย์เจ้าของที่ถูกต้อง
+USERNAME = PROFILE.get("username") or PROFILE.get("display_name") or "ผู้ใช้"
+IS_ADMIN_USER = auth_service.is_admin()                # อ่าน role 'สด' จาก DB (ไม่ใช้ role ที่ค้างใน cache)
 
 # ===== หน้าต้อนรับ + คู่มือ (แสดงครั้งแรกหลังเข้าใช้) =====
 if not st.session_state.get("seen_welcome"):
-    st.title(f"👋 ยินดีต้อนรับสู่ เงินไทย, คุณ {USER}")
+    st.title(f"👋 ยินดีต้อนรับสู่ เงินไทย, คุณ {USERNAME}")
     st.markdown("#### แพลตฟอร์มบัญชี-ภาษี-วางแผนการเงิน ครบจบในที่เดียว")
     st.markdown("""
     **เริ่มต้นใช้งานง่ายๆ 3 ขั้น:**
@@ -317,9 +315,9 @@ with col_t:
     st.title("💰 เงินไทย")
     st.caption("แพลตฟอร์มบัญชี-ภาษี-วางแผนการเงิน สำหรับบุคคลธรรมดา | อ้างอิงประมวลรัษฎากร ปีภาษี 2568-2569")
 with col_u:
-    st.markdown(f"**ผู้ใช้:** {USER}")
+    st.markdown(f"**ผู้ใช้:** {USERNAME}")
     if st.button("ออกจากระบบ"):
-        st.session_state.user_id = None
+        auth_service.sign_out()
         st.rerun()
 
 # ===== แบนเนอร์แนะนำโมดูลตามประเภทผู้ใช้ =====
@@ -343,8 +341,8 @@ with st.sidebar:
             if fb_msg.strip():
                 conn = get_conn()
                 conn.execute(
-                    "INSERT INTO feedback (user_id, fb_type, message) VALUES (?,?,?)",
-                    (USER, fb_type, fb_msg.strip())
+                    "INSERT INTO feedback (user_uuid, fb_type, message) VALUES (?,?,?)",
+                    (str(USER), fb_type, fb_msg.strip())
                 )
                 conn.commit(); conn.close()
                 st.success("✅ ส่งข้อความเรียบร้อย ขอบคุณสำหรับข้อเสนอแนะ")
@@ -368,14 +366,15 @@ with st.sidebar:
     if IS_ADMIN_USER:
         st.divider()
         st.markdown("**🛠️ โหมดผู้ดูแลระบบ**")
-        st.caption(f"คุณ ({USER}) มีสิทธิ์ผู้ดูแล")
+        st.caption(f"คุณ ({USERNAME}) มีสิทธิ์ผู้ดูแล")
         if st.button("เปิดแดชบอร์ดผู้ดูแล", use_container_width=True):
             st.session_state.is_admin = True
             st.rerun()
 
 
-if st.session_state.get("is_admin") and IS_ADMIN_USER:
-    admin.render(USER)
+# ป้องกันชั้นที่สอง: ยืนยัน role=admin จริงก่อนเข้าแดชบอร์ดผู้ดูแล (ไม่เชื่อ session flag เพียงอย่างเดียว)
+if st.session_state.get("is_admin") and auth_service.require_admin():
+    admin.render(USER, USERNAME)   # USER = admin uuid (เจ้าของค่าใช้จ่ายกิจการ), USERNAME = แสดงผล
     st.stop()
 
 # ===== 8 แท็บหลัก (ยุบจาก 14 เดิม ให้ไม่รก ใช้แท็บย่อยข้างใน) =====
